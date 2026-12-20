@@ -1,0 +1,53 @@
+
+name: Build Offline Full APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install NDK
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> $GITHUB_ENV
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> $GITHUB_ENV
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Download native dependencies
+        run: ./gradlew downloadOnnx --no-daemon
+
+      - name: Grant permission
+        run: chmod +x gradlew
+
+      - name: Build Offline Full
+        run: ./gradlew :app:assembleOffline -PbundleModels=true -PpythonExecutable=python3 --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CyIME-Offline-Full
+          path: app/build/outputs/apk/offline/release/CyIME-*-full-*.apk
+          if-no-files-found: error
