@@ -1,0 +1,128 @@
+name: Build Offline No-Internet Release APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-offline-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools;build-tools-35.0.0
+
+      - name: Install NDK
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> $GITHUB_ENV
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> $GITHUB_ENV
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Cache native deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/jni/onnxruntime
+            app/src/main/jniLibs/**/libonnxruntime.so
+          key: native-${{ runner.os }}-${{ hashFiles('app/build-logic/tasks-native.gradle.kts') }}
+          restore-keys: |
+            native-${{ runner.os }}-
+
+      - name: Download native deps (ONNX Runtime)
+        run: ./gradlew downloadOnnx --no-daemon
+
+      - name: Cache CMake build
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/.cxx
+            app/src/main/jni/boost
+            app/src/main/jni/boost-*.tar.xz
+          key: cmake-${{ runner.os }}-${{ hashFiles('app/src/main/jni/CMakeLists.txt') }}
+          restore-keys: |
+            cmake-${{ runner.os }}-
+
+      - name: Force remove INTERNET permission from Manifest
+        run: |
+          MANIFEST="app/src/main/AndroidManifest.xml"
+          sed -i '/android\.permission\.INTERNET/d' "$MANIFEST"
+          if ! grep -q 'xmlns:tools=' "$MANIFEST"; then
+            sed -i 's/<manifest /<manifest xmlns:tools="http:\/\/schemas.android.com\/tools" /' "$MANIFEST"
+          fi
+          if ! grep -q 'tools:node="remove"' "$MANIFEST"; then
+            sed -i '/<manifest[^>]*>/a \    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />' "$MANIFEST"
+          fi
+          grep -n "INTERNET\|xmlns:tools" "$MANIFEST" || true
+
+      - name: Build Release APKs
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Sign unsigned Release APKs with temporary keystore
+        run: |
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          KEYSTORE="$RUNNER_TEMP/offline-release.jks"
+
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -storepass offline123 \
+            -keypass offline123 \
+            -alias cyime_offline \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=CyIME Offline, OU=Local, O=Fork, L=City, S=State, C=US"
+
+          mkdir -p "$RUNNER_TEMP/signed-apks"
+          find app/build/outputs/apk/release -name "*.apk" | while read -r apk; do
+            base=$(basename "$apk" .apk)
+            aligned="$RUNNER_TEMP/signed-apks/${base}-aligned.apk"
+            signed="$RUNNER_TEMP/signed-apks/${base}-offline-signed.apk"
+            "$ZIPALIGN" -f -p 4 "$apk" "$aligned"
+            "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:offline123 --key-pass pass:offline123 --ks-key-alias cyime_offline --out "$signed" "$aligned"
+            "$APKSIGNER" verify --print-certs "$signed"
+          done
+
+      - name: Verify no INTERNET permission in final APK
+        run: |
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+          for apk in "$RUNNER_TEMP/signed-apks"/*.apk; do
+            echo "Checking $apk"
+            if "$AAPT2" dump badging "$apk" | grep -qi "android.permission.INTERNET"; then
+              echo "ERROR: INTERNET permission still present in $apk"
+              exit 1
+            fi
+          done
+          echo "Verified: no INTERNET permission found."
+
+      - name: Upload Offline Release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-release-apks
+          path: ${{ runner.temp }}/signed-apks/*.apk
+          retention-days: 7
