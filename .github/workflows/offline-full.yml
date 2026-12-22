@@ -15,7 +15,7 @@ jobs:
           submodules: recursive
 
       - name: Setup JDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -24,6 +24,9 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
+
+      - name: Grant permission
+        run: chmod +x gradlew
 
       - name: Install NDK
         run: |
@@ -34,13 +37,11 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build
+          sudo apt-get install -y cmake
+ninja-build
 
       - name: Download native dependencies
         run: ./gradlew downloadOnnx --no-daemon
-
-      - name: Grant permission
-        run: chmod +x gradlew
 
       - name: Build Offline Full
         run: ./gradlew :app:assembleOffline -PbundleModels=true -PpythonExecutable=python3 --no-daemon
@@ -49,5 +50,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CyIME-Offline-Full
-          path: app/build/outputs/apk/offline/release/CyIME-*-full-*.apk
+          path: app/build/outputs/apk/offline/release/*.apk
           if-no-files-found: error
