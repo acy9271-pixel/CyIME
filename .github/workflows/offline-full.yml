@@ -1,4 +1,4 @@
-name: Build Offline No-Internet Full Release APK
+name: Build Official Offline Full APK
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  build-offline-release:
+  build-offline-full:
     runs-on: ubuntu-latest
 
     steps:
@@ -67,23 +67,10 @@ jobs:
           restore-keys: |
             cmake-${{ runner.os }}-
 
-      - name: Force remove INTERNET permission from Manifest
-        run: |
-          find . -name "AndroidManifest.xml" -path "*/src/*" | while read -r MANIFEST; do
-            sed -i '/android\.permission\.INTERNET/d' "$MANIFEST"
-            if grep -q '<manifest ' "$MANIFEST" && ! grep -q 'xmlns:tools=' "$MANIFEST"; then
-              sed -i 's/<manifest /<manifest xmlns:tools="http:\/\/schemas.android.com\/tools" /' "$MANIFEST"
-            fi
-            if grep -q '<manifest' "$MANIFEST" && ! grep -q 'tools:node="remove"' "$MANIFEST"; then
-              sed -i '/<manifest[^>]*>/a \    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />' "$MANIFEST"
-            fi
-          done
-          grep -rn "INTERNET\|xmlns:tools" app/src/ || true
+      - name: Build Official Offline Full APKs
+        run: ./gradlew assembleOffline -PbundleModels=true -PpythonExecutable=python3 --no-daemon
 
-      - name: Build Full Offline Release APKs
-        run: ./gradlew assembleRelease -PbundleModels=true -PpythonExecutable=python3 -x :app:prepareOfflineTranslateLibraries --no-daemon
-
-      - name: Sign unsigned Release APKs with temporary keystore
+      - name: Sign offline APKs with temporary keystore
         run: |
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
           ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
@@ -99,31 +86,39 @@ jobs:
             -dname "CN=CyIME Offline, OU=Local, O=Fork, L=City, S=State, C=US"
 
           mkdir -p "$RUNNER_TEMP/signed-apks"
-          find app/build/outputs/apk/release -name "*.apk" | while read -r apk; do
+          find app/build/outputs/apk/offline -name "*.apk" | while read -r apk; do
             base=$(basename "$apk" .apk)
             aligned="$RUNNER_TEMP/signed-apks/${base}-aligned.apk"
             signed="$RUNNER_TEMP/signed-apks/${base}-offline-signed.apk"
             "$ZIPALIGN" -f -p 4 "$apk" "$aligned"
-            "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:offline123 --key-pass pass:offline123 --ks-key-alias cyime_offline --out "$signed" "$aligned"
-            "$APKSIGNER" verify --print-certs "$signed"
+            "$APKSIGNER" sign \
+              --ks "$KEYSTORE" \
+              --ks-pass pass:offline123 \
+              --key-pass pass:offline123 \
+              --ks-key-alias cyime_offline \
+              --out "$signed" "$aligned"
+            "$APKSIGNER" verify --verbose --min-sdk-version 23 --print-certs "$signed"
           done
 
       - name: Verify no INTERNET permission in final APK
         run: |
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
           AAPT2="$BUILD_TOOLS_DIR/aapt2"
+          found=0
           for apk in "$RUNNER_TEMP/signed-apks"/*-offline-signed.apk; do
+            found=1
             echo "Checking $apk"
             if "$AAPT2" dump badging "$apk" | grep -qi "android.permission.INTERNET"; then
               echo "ERROR: INTERNET permission still present in $apk"
               exit 1
             fi
           done
+          test "$found" -eq 1
           echo "Verified: no INTERNET permission found."
 
-      - name: Upload Offline Release APKs
+      - name: Upload Offline Full APKs
         uses: actions/upload-artifact@v7
         with:
-          name: offline-release-apks
+          name: offline-full-apks
           path: ${{ runner.temp }}/signed-apks/*-offline-signed.apk
           retention-days: 7
