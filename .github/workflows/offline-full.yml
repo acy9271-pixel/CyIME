@@ -37,8 +37,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake
-ninja-build
+          sudo apt-get install -y cmake ninja-build
 
       - name: Download native dependencies
         run: ./gradlew downloadOnnx --no-daemon
