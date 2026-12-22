@@ -69,19 +69,19 @@ jobs:
 
       - name: Force remove INTERNET permission from Manifest
         run: |
-          MANIFEST="app/src/main/AndroidManifest.xml"
-          sed -i '/android\.permission\.INTERNET/d' "$MANIFEST"
-          if ! grep -q 'xmlns:tools=' "$MANIFEST"; then
-            sed -i 's/<manifest /<manifest xmlns:tools="http:\/\/schemas.android.com\/tools" /' "$MANIFEST"
-          fi
-          if ! grep -q 'tools:node="remove"' "$MANIFEST"; then
-            sed -i '/<manifest[^>]*>/a \    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />' "$MANIFEST"
-          fi
-          grep -n "INTERNET\|xmlns:tools" "$MANIFEST" || true
+          find . -name "AndroidManifest.xml" -path "*/src/*" | while read -r MANIFEST; do
+            sed -i '/android\.permission\.INTERNET/d' "$MANIFEST"
+            if grep -q '<manifest ' "$MANIFEST" && ! grep -q 'xmlns:tools=' "$MANIFEST"; then
+              sed -i 's/<manifest /<manifest xmlns:tools="http:\/\/schemas.android.com\/tools" /' "$MANIFEST"
+            fi
+            if grep -q '<manifest' "$MANIFEST" && ! grep -q 'tools:node="remove"' "$MANIFEST"; then
+              sed -i '/<manifest[^>]*>/a \    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />' "$MANIFEST"
+            fi
+          done
+          grep -rn "INTERNET\|xmlns:tools" app/src/ || true
 
       - name: Build Release APKs
         run: ./gradlew assembleRelease -x :app:prepareOfflineTranslateLibraries --no-daemon
-
 
       - name: Sign unsigned Release APKs with temporary keystore
         run: |
@@ -112,7 +112,7 @@ jobs:
         run: |
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
           AAPT2="$BUILD_TOOLS_DIR/aapt2"
-          for apk in "$RUNNER_TEMP/signed-apks"/*.apk; do
+          for apk in "$RUNNER_TEMP/signed-apks"/*-offline-signed.apk; do
             echo "Checking $apk"
             if "$AAPT2" dump badging "$apk" | grep -qi "android.permission.INTERNET"; then
               echo "ERROR: INTERNET permission still present in $apk"
@@ -125,5 +125,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: offline-release-apks
-          path: ${{ runner.temp }}/signed-apks/*.apk
+          path: ${{ runner.temp }}/signed-apks/*-offline-signed.apk
           retention-days: 7
