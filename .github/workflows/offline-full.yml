@@ -80,7 +80,8 @@ jobs:
           grep -n "INTERNET\|xmlns:tools" "$MANIFEST" || true
 
       - name: Build Release APKs
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease -x :app:prepareOfflineTranslateLibraries --no-daemon
+
 
       - name: Sign unsigned Release APKs with temporary keystore
         run: |
